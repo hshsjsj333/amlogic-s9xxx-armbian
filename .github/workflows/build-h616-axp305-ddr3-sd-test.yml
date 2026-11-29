@@ -1,0 +1,143 @@
+name: Build H616 AXP305 DDR3 SD test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install U-Boot build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y \
+            bc bison device-tree-compiler flex gcc-aarch64-linux-gnu \
+            libssl-dev make python3-dev swig
+
+      - name: Build ARM Trusted Firmware
+        env:
+          ATF_REF: 87cc230066271910096e025cf07376dba6c361d8
+        run: |
+          set -euo pipefail
+          atf="$RUNNER_TEMP/arm-trusted-firmware"
+          git clone --filter=blob:none https://github.com/ARM-software/arm-trusted-firmware.git "$atf"
+          git -C "$atf" checkout --detach "$ATF_REF"
+          git -C "$atf" config submodule.dtc.url https://github.com/dgibson/dtc.git
+          git -C "$atf" submodule update --init contrib/dtc
+          make -C "$atf" PLAT=sun50i_h616 DEBUG=0 \
+            CROSS_COMPILE=aarch64-linux-gnu- bl31
+
+      - name: Build H616 U-Boot SPL with board DRAM parameters
+        env:
+          UBOOT_REF: 6d41f0a39d6423c8e57e92ebbe9f8c0333a63f72
+        run: |
+          set -euo pipefail
+          uboot="$RUNNER_TEMP/u-boot"
+          git clone --filter=blob:none https://github.com/u-boot/u-boot.git "$uboot"
+          git -C "$uboot" checkout --detach "$UBOOT_REF"
+
+          make -C "$uboot" orangepi_zero2_defconfig
+          "$uboot/scripts/config" --file "$uboot/.config" \
+            --enable AXP305_POWER \
+            --enable SUNXI_DRAM_H616_DDR3_1333 \
+            --set-val DRAM_CLK 648
+          make -C "$uboot" CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+
+          grep -Fx 'CONFIG_AXP305_POWER=y' "$uboot/.config"
+          grep -Fx 'CONFIG_SUNXI_DRAM_H616_DDR3_1333=y' "$uboot/.config"
+          grep -Fx 'CONFIG_DRAM_CLK=648' "$uboot/.config"
+          make -C "$uboot" BL31="$RUNNER_TEMP/arm-trusted-firmware/build/sun50i_h616/release/bl31.bin" \
+            CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)"
+          test -s "$uboot/u-boot-sunxi-with-spl.bin"
+          install -m 0644 "$uboot/u-boot-sunxi-with-spl.bin" "$RUNNER_TEMP/h616-axp305-spl.bin"
+          sha256sum "$RUNNER_TEMP/h616-axp305-spl.bin" > "$RUNNER_TEMP/spl.sha256"
+
+      - name: Download FnNAS image
+        env:
+          IMAGE_URL: https://github.com/ophub/fnnas/releases/download/fnnas_allwinner_1254/fnnas_allwinner_ydzy-box_k6.18.6_2026.11.21.img.gz
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "$IMAGE_URL" -o "$RUNNER_TEMP/source.img.gz"
+          gzip -t "$RUNNER_TEMP/source.img.gz"
+          gzip -dc "$RUNNER_TEMP/source.img.gz" > "$RUNNER_TEMP/experiment.img"
+          rm "$RUNNER_TEMP/source.img.gz"
+
+      - name: Replace SPL in the disk image
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/experiment.img" "$RUNNER_TEMP/h616-axp305-spl.bin" <<'PY'
+          import os
+          import sys
+
+          image, spl_path = sys.argv[1:]
+          spl = open(spl_path, "rb").read()
+          first_sector_offset = 8192
+          with open(image, "r+b") as disk:
+              mbr = disk.read(512)
+              if len(mbr) != 512 or mbr[510:512] != b"\x55\xaa":
+                  raise SystemExit("Expected an MBR disk image; refusing to patch")
+
+              starts = [
+                  int.from_bytes(mbr[offset + 8:offset + 12], "little")
+                  for offset in range(446, 510, 16)
+                  if mbr[offset + 4] != 0
+              ]
+              if not starts:
+                  raise SystemExit("No MBR partitions found; refusing to patch")
+              first_partition = min(starts)
+              spl_end = first_sector_offset + len(spl)
+              if first_partition * 512 <= spl_end:
+                  raise SystemExit("SPL would overlap the first partition; refusing to patch")
+
+              disk.seek(first_sector_offset)
+              disk.write(spl)
+              disk.flush()
+              os.fsync(disk.fileno())
+
+              disk.seek(0)
+              if disk.read(512) != mbr:
+                  raise SystemExit("MBR changed unexpectedly")
+              disk.seek(first_sector_offset)
+              if disk.read(len(spl)) != spl:
+                  raise SystemExit("SPL read-back verification failed")
+          PY
+
+      - name: Compress SD test image
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/fnnas_h616_m1906_axp305_ddr3_648mhz_sd_test.img.gz"
+          gzip -1 -n -c "$RUNNER_TEMP/experiment.img" > "$output"
+          gzip -t "$output"
+          sha256sum "$output" | tee "$RUNNER_TEMP/image.sha256"
+          {
+            echo "## H616 M1906 AXP305 DDR3 SD-only experiment"
+            echo
+            echo "Built from U-Boot commit \`6d41f0a39d6423c8e57e92ebbe9f8c0333a63f72\`."
+            echo "Uses the reported AXP305 chip marking, DDR3 mode and the OEM-reported 648 MHz DRAM clock."
+            echo "Only the image file at byte offset 8192 was patched; no block device or eMMC was accessed."
+            echo "Test on a spare SD card only. Do not install to eMMC."
+            echo "This is an unverified compatibility experiment, not a confirmed board image."
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/spl.sha256"
+            cat "$RUNNER_TEMP/image.sha256"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload SD test image
+        uses: actions/upload-artifact@v4
+        with:
+          name: fnnas-h616-m1906-axp305-ddr3-648mhz-sd-test
+          path: ${{ runner.temp }}/fnnas_h616_m1906_axp305_ddr3_648mhz_sd_test.img.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

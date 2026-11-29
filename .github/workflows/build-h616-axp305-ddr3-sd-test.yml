@@ -50,12 +50,34 @@ jobs:
           "$uboot/scripts/config" --file "$uboot/.config" \
             --enable AXP305_POWER \
             --enable SUNXI_DRAM_H616_DDR3_1333 \
-            --set-val DRAM_CLK 648
+            --set-val DRAM_CLK 648 \
+            --set-val DRAM_SUN50I_H616_DX_ODT 0x03030303 \
+            --set-val DRAM_SUN50I_H616_DX_DRI 0x0e0e0e0e \
+            --set-val DRAM_SUN50I_H616_CA_DRI 0x1c1c \
+            --set-val DRAM_SUN50I_H616_ODT_EN 0x1 \
+            --set-val DRAM_SUN50I_H616_TPR0 0xc0001305 \
+            --set-val DRAM_SUN50I_H616_TPR2 0x0 \
+            --set-val DRAM_SUN50I_H616_TPR6 0x33808080 \
+            --set-val DRAM_SUN50I_H616_TPR10 0x002f0006 \
+            --set-val DRAM_SUN50I_H616_TPR11 0xffffdddd \
+            --set-val DRAM_SUN50I_H616_TPR12 0xfedf7657 \
+            --set-val AXP_DCDC4_VOLT 1500
           make -C "$uboot" CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
 
           grep -Fx 'CONFIG_AXP305_POWER=y' "$uboot/.config"
           grep -Fx 'CONFIG_SUNXI_DRAM_H616_DDR3_1333=y' "$uboot/.config"
           grep -Fx 'CONFIG_DRAM_CLK=648' "$uboot/.config"
+          grep -Fx 'CONFIG_DRAM_SUN50I_H616_DX_ODT=0x03030303' "$uboot/.config"
+          grep -Fx 'CONFIG_DRAM_SUN50I_H616_DX_DRI=0x0e0e0e0e' "$uboot/.config"
+          grep -Fx 'CONFIG_DRAM_SUN50I_H616_CA_DRI=0x1c1c' "$uboot/.config"
+          grep -Fx 'CONFIG_DRAM_SUN50I_H616_ODT_EN=0x1' "$uboot/.config"
+          grep -Fx 'CONFIG_DRAM_SUN50I_H616_TPR0=0xc0001305' "$uboot/.config"
+          grep -Fx 'CONFIG_DRAM_SUN50I_H616_TPR2=0x0' "$uboot/.config"
+          grep -Fx 'CONFIG_DRAM_SUN50I_H616_TPR6=0x33808080' "$uboot/.config"
+          grep -Fx 'CONFIG_DRAM_SUN50I_H616_TPR10=0x002f0006' "$uboot/.config"
+          grep -Fx 'CONFIG_DRAM_SUN50I_H616_TPR11=0xffffdddd' "$uboot/.config"
+          grep -Fx 'CONFIG_DRAM_SUN50I_H616_TPR12=0xfedf7657' "$uboot/.config"
+          grep -Fx 'CONFIG_AXP_DCDC4_VOLT=1500' "$uboot/.config"
           make -C "$uboot" BL31="$RUNNER_TEMP/arm-trusted-firmware/build/sun50i_h616/release/bl31.bin" \
             CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)"
           if fdtget "$uboot/u-boot.dtb" /soc/mmc@4020000 cd-gpios >/dev/null 2>&1; then
@@ -119,7 +141,7 @@ jobs:
       - name: Compress SD test image
         run: |
           set -euo pipefail
-          output="$RUNNER_TEMP/fnnas_h616_m1906_axp305_ddr3_648mhz_mmc_cd_fix_sd_test.img.gz"
+          output="$RUNNER_TEMP/fnnas_h616_m1906_exact_dram_axp305_sd_test.img.gz"
           gzip -1 -n -c "$RUNNER_TEMP/experiment.img" > "$output"
           gzip -t "$output"
           sha256sum "$output" | tee "$RUNNER_TEMP/image.sha256"
@@ -130,7 +152,8 @@ jobs:
             echo "Uses the reported AXP305 chip marking, DDR3 mode and the OEM-reported 648 MHz DRAM clock."
             echo "Only the image file at byte offset 8192 was patched; no block device or eMMC was accessed."
             echo "Test on a spare SD card only. Do not install to eMMC."
-            echo "The U-Boot proper DTB ignores the Orange Pi Zero2 PF6 card-detect pin and assumes an SD card is present."
+            echo "The U-Boot proper DTB ignores the Orange Pi Zero2 PF6 card-detect pin."
+            echo "Uses exact DDR3 648 MHz values extracted from the stock H616 BOOT0 DRAM block."
             echo "This is an unverified compatibility experiment, not a confirmed board image."
             echo
             echo '```'
@@ -142,8 +165,8 @@ jobs:
       - name: Upload SD test image
         uses: actions/upload-artifact@v4
         with:
-          name: fnnas-h616-m1906-axp305-ddr3-648mhz-mmc-cd-fix-sd-test
-          path: ${{ runner.temp }}/fnnas_h616_m1906_axp305_ddr3_648mhz_mmc_cd_fix_sd_test.img.gz
+          name: fnnas-h616-m1906-exact-dram-axp305-sd-test
+          path: ${{ runner.temp }}/fnnas_h616_m1906_exact_dram_axp305_sd_test.img.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

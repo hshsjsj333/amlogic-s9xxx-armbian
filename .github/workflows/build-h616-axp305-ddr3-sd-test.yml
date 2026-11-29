@@ -21,7 +21,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y \
             bc bison device-tree-compiler flex gcc-aarch64-linux-gnu \
-            libssl-dev make python3-dev swig
+            libgnutls28-dev libssl-dev make python3-dev swig
 
       - name: Build ARM Trusted Firmware
         env:

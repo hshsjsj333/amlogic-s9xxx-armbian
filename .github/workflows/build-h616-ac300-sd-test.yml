@@ -1,0 +1,174 @@
+name: Build H616 AC300 Ethernet SD test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential cpio flex libelf-dev libssl-dev \
+            libncurses-dev pkg-config python3 python3-dev rsync \
+            ccache gcc-aarch64-linux-gnu fdisk gdisk dosfstools e2fsprogs
+
+      - name: Build 6.18 kernel with H616 EMAC1 and AC300 support
+        run: |
+          set -euo pipefail
+          kernel="$RUNNER_TEMP/linux"
+          git clone --depth=1 --branch main https://github.com/ophub/linux-6.18.y.git "$kernel"
+
+          make -C "$kernel" O="$RUNNER_TEMP/kernel-build" \
+            ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
+
+          "$kernel/scripts/config" --file "$RUNNER_TEMP/kernel-build/.config" \
+            --enable AC300_PHY \
+            --enable STMMAC_ETH \
+            --enable DWMAC_SUNXI \
+            --enable DWMAC_SUN8I \
+            --enable PINCTRL_SUN50I_H616
+          make -C "$kernel" O="$RUNNER_TEMP/kernel-build" \
+            ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          make -C "$kernel" O="$RUNNER_TEMP/kernel-build" \
+            ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            -j"$(nproc)" Image modules dtbs
+
+          grep -Fx 'CONFIG_AC300_PHY=y' "$RUNNER_TEMP/kernel-build/.config"
+          grep -Fx 'CONFIG_DWMAC_SUN8I=y' "$RUNNER_TEMP/kernel-build/.config"
+          make -C "$kernel" O="$RUNNER_TEMP/kernel-build" \
+            ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
+            INSTALL_MOD_PATH="$RUNNER_TEMP/modules" modules_install
+
+      - name: Download FnNAS image and build H616 artifacts
+        env:
+          IMAGE_URL: https://github.com/ophub/fnnas/releases/download/fnnas_allwinner_1254/fnnas_allwinner_ydzy-box_k6.18.6_2026.11.21.img.gz
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "$IMAGE_URL" -o "$RUNNER_TEMP/source.img.gz"
+          gzip -t "$RUNNER_TEMP/source.img.gz"
+          gzip -dc "$RUNNER_TEMP/source.img.gz" > "$RUNNER_TEMP/experiment.img"
+          rm "$RUNNER_TEMP/source.img.gz"
+          test -s "$RUNNER_TEMP/experiment.img"
+
+      - name: Clone U-Boot and rebuild exact-DRAM SPL
+        env:
+          UBOOT_REF: 6d41f0a39d6423c8e57e92ebbe9f8c0333a63f72
+          ATF_REF: 87cc230066271910096e025cf07376dba6c361d8
+        run: |
+          set -euo pipefail
+          atf="$RUNNER_TEMP/arm-trusted-firmware"
+          git clone --filter=blob:none https://github.com/ARM-software/arm-trusted-firmware.git "$atf"
+          git -C "$atf" checkout --detach "$ATF_REF"
+          git -C "$atf" config submodule.dtc.url https://github.com/dgibson/dtc.git
+          git -C "$atf" submodule update --init contrib/dtc
+          make -C "$atf" PLAT=sun50i_h616 DEBUG=0 \
+            CROSS_COMPILE=aarch64-linux-gnu- bl31
+
+          uboot="$RUNNER_TEMP/u-boot"
+          git clone --filter=blob:none https://github.com/u-boot/u-boot.git "$uboot"
+          git -C "$uboot" checkout --detach "$UBOOT_REF"
+          git -C "$uboot" apply "$GITHUB_WORKSPACE/.github/patches/u-boot-h616-mmc-card-detect.patch"
+          make -C "$uboot" orangepi_zero2_defconfig
+          "$uboot/scripts/config" --file "$uboot/.config" \
+            --enable AXP305_POWER \
+            --enable SUNXI_DRAM_H616_DDR3_1333 \
+            --set-val DRAM_CLK 648 \
+            --set-val DRAM_SUN50I_H616_DX_ODT 0x03030303 \
+            --set-val DRAM_SUN50I_H616_DX_DRI 0x0e0e0e0e \
+            --set-val DRAM_SUN50I_H616_CA_DRI 0x1c1c \
+            --set-val DRAM_SUN50I_H616_ODT_EN 0x1 \
+            --set-val DRAM_SUN50I_H616_TPR0 0xc0001305 \
+            --set-val DRAM_SUN50I_H616_TPR2 0x0 \
+            --set-val DRAM_SUN50I_H616_TPR6 0x33808080 \
+            --set-val DRAM_SUN50I_H616_TPR10 0x002f0006 \
+            --set-val DRAM_SUN50I_H616_TPR11 0xffffdddd \
+            --set-val DRAM_SUN50I_H616_TPR12 0xfedf7657 \
+            --set-val AXP_DCDC4_VOLT 1500
+          make -C "$uboot" CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+          make -C "$uboot" BL31="$RUNNER_TEMP/arm-trusted-firmware/build/sun50i_h616/release/bl31.bin" \
+            CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)"
+
+          python3 - "$RUNNER_TEMP/experiment.img" "$uboot/u-boot-sunxi-with-spl.bin" <<'PY'
+          import os
+          import sys
+
+          image, spl_path = sys.argv[1:]
+          spl = open(spl_path, "rb").read()
+          disk_offset = 8192
+          with open(image, "r+b") as disk:
+              mbr = disk.read(512)
+              if len(mbr) != 512 or mbr[510:512] != b"\x55\xaa":
+                  raise SystemExit("Expected an MBR disk image")
+              starts = [int.from_bytes(mbr[o + 8:o + 12], "little")
+                        for o in range(446, 510, 16) if mbr[o + 4] != 0]
+              if not starts or min(starts) * 512 <= disk_offset + len(spl):
+                  raise SystemExit("SPL would overlap a partition")
+              disk.seek(disk_offset)
+              disk.write(spl)
+              disk.flush()
+              os.fsync(disk.fileno())
+          PY
+
+      - name: Replace kernel and modules in the disk image
+        run: |
+          set -euo pipefail
+          image="$RUNNER_TEMP/experiment.img"
+          loop=$(sudo losetup --find --partscan --show "$image")
+          trap 'sudo umount -R "$RUNNER_TEMP/mnt" 2>/dev/null || true; sudo losetup -d "$loop" 2>/dev/null || true' EXIT
+          mkdir -p "$RUNNER_TEMP/mnt"
+
+          found_boot=0
+          found_root=0
+          for dev in "${loop}"p*; do
+            [ -b "$dev" ] || continue
+            dir="$RUNNER_TEMP/mnt/$(basename "$dev")"
+            mkdir -p "$dir"
+            if sudo mount -o ro "$dev" "$dir" 2>/dev/null; then
+              if sudo test -f "$dir/boot.scr"; then
+                sudo mount -o remount,rw "$dir"
+                sudo install -m 0644 "$RUNNER_TEMP/kernel-build/arch/arm64/boot/Image" "$dir/Image"
+                found_boot=1
+              elif sudo test -d "$dir/lib/modules"; then
+                sudo mount -o remount,rw "$dir"
+                release=$(cat "$RUNNER_TEMP/kernel-build/include/config/kernel.release")
+                sudo rm -rf "$dir/lib/modules/$release"
+                sudo cp -a "$RUNNER_TEMP/modules/lib/modules/$release" "$dir/lib/modules/"
+                found_root=1
+              fi
+              sudo umount "$dir"
+            fi
+          done
+
+          test "$found_boot" -eq 1
+          test "$found_root" -eq 1
+          sync
+
+      - name: Compress SD test image
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/fnnas_h616_m1906_ac300_sd_test.img.gz"
+          gzip -1 -n -c "$RUNNER_TEMP/experiment.img" > "$output"
+          gzip -t "$output"
+          sha256sum "$output" | tee "$RUNNER_TEMP/image.sha256"
+          cat "$RUNNER_TEMP/image.sha256" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload SD test image
+        uses: actions/upload-artifact@v4
+        with:
+          name: fnnas-h616-m1906-ac300-ethernet-sd-test
+          path: ${{ runner.temp }}/fnnas_h616_m1906_ac300_sd_test.img.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

@@ -44,6 +44,7 @@ jobs:
           uboot="$RUNNER_TEMP/u-boot"
           git clone --filter=blob:none https://github.com/u-boot/u-boot.git "$uboot"
           git -C "$uboot" checkout --detach "$UBOOT_REF"
+          git -C "$uboot" apply "$GITHUB_WORKSPACE/.github/patches/u-boot-h616-mmc-card-detect.patch"
 
           make -C "$uboot" orangepi_zero2_defconfig
           "$uboot/scripts/config" --file "$uboot/.config" \
@@ -57,6 +58,10 @@ jobs:
           grep -Fx 'CONFIG_DRAM_CLK=648' "$uboot/.config"
           make -C "$uboot" BL31="$RUNNER_TEMP/arm-trusted-firmware/build/sun50i_h616/release/bl31.bin" \
             CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)"
+          if fdtget "$uboot/u-boot.dtb" /soc/mmc@4020000 cd-gpios >/dev/null 2>&1; then
+            echo "Incorrect Orange Pi Zero2 SD card-detect GPIO is still present" >&2
+            exit 1
+          fi
           test -s "$uboot/u-boot-sunxi-with-spl.bin"
           install -m 0644 "$uboot/u-boot-sunxi-with-spl.bin" "$RUNNER_TEMP/h616-axp305-spl.bin"
           sha256sum "$RUNNER_TEMP/h616-axp305-spl.bin" > "$RUNNER_TEMP/spl.sha256"
@@ -114,7 +119,7 @@ jobs:
       - name: Compress SD test image
         run: |
           set -euo pipefail
-          output="$RUNNER_TEMP/fnnas_h616_m1906_axp305_ddr3_648mhz_sd_test.img.gz"
+          output="$RUNNER_TEMP/fnnas_h616_m1906_axp305_ddr3_648mhz_mmc_cd_fix_sd_test.img.gz"
           gzip -1 -n -c "$RUNNER_TEMP/experiment.img" > "$output"
           gzip -t "$output"
           sha256sum "$output" | tee "$RUNNER_TEMP/image.sha256"
@@ -125,6 +130,7 @@ jobs:
             echo "Uses the reported AXP305 chip marking, DDR3 mode and the OEM-reported 648 MHz DRAM clock."
             echo "Only the image file at byte offset 8192 was patched; no block device or eMMC was accessed."
             echo "Test on a spare SD card only. Do not install to eMMC."
+            echo "The U-Boot proper DTB ignores the Orange Pi Zero2 PF6 card-detect pin and assumes an SD card is present."
             echo "This is an unverified compatibility experiment, not a confirmed board image."
             echo
             echo '```'
@@ -136,8 +142,8 @@ jobs:
       - name: Upload SD test image
         uses: actions/upload-artifact@v4
         with:
-          name: fnnas-h616-m1906-axp305-ddr3-648mhz-sd-test
-          path: ${{ runner.temp }}/fnnas_h616_m1906_axp305_ddr3_648mhz_sd_test.img.gz
+          name: fnnas-h616-m1906-axp305-ddr3-648mhz-mmc-cd-fix-sd-test
+          path: ${{ runner.temp }}/fnnas_h616_m1906_axp305_ddr3_648mhz_mmc_cd_fix_sd_test.img.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

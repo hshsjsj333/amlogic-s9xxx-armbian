@@ -1,0 +1,12 @@
+diff --git a/dts/upstream/src/arm64/allwinner/sun50i-h616-orangepi-zero2.dts b/dts/upstream/src/arm64/allwinner/sun50i-h616-orangepi-zero2.dts
+index a360d8567f..7e70898b12 100644
+--- a/dts/upstream/src/arm64/allwinner/sun50i-h616-orangepi-zero2.dts
++++ b/dts/upstream/src/arm64/allwinner/sun50i-h616-orangepi-zero2.dts
+@@ -26,6 +26,7 @@
+ 
+ &mmc0 {
+ 	vmmc-supply = <&reg_dcdce>;
++	/delete-property/ cd-gpios;
+ };
+ 
+ &r_rsb {

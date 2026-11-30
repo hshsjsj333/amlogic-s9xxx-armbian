@@ -24,14 +24,55 @@ jobs:
             libncurses-dev pkg-config python3 python3-dev rsync \
             ccache gcc-aarch64-linux-gnu fdisk gdisk dosfstools e2fsprogs
 
+      - name: Download FnNAS image and build H616 artifacts
+        env:
+          IMAGE_URL: https://github.com/ophub/fnnas/releases/download/fnnas_allwinner_1254/fnnas_allwinner_ydzy-box_k6.18.6_2026.11.21.img.gz
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 "$IMAGE_URL" -o "$RUNNER_TEMP/source.img.gz"
+          gzip -t "$RUNNER_TEMP/source.img.gz"
+          gzip -dc "$RUNNER_TEMP/source.img.gz" > "$RUNNER_TEMP/experiment.img"
+          rm "$RUNNER_TEMP/source.img.gz"
+          test -s "$RUNNER_TEMP/experiment.img"
+
+      - name: Extract the FnNAS kernel configuration
+        run: |
+          set -euo pipefail
+          image="$RUNNER_TEMP/experiment.img"
+          loop=$(sudo losetup --find --partscan --show "$image")
+          trap 'sudo umount -R "$RUNNER_TEMP/config-mnt" 2>/dev/null || true; sudo losetup -d "$loop" 2>/dev/null || true' EXIT
+          mkdir -p "$RUNNER_TEMP/config-mnt"
+
+          for dev in "${loop}"p*; do
+            [ -b "$dev" ] || continue
+            dir="$RUNNER_TEMP/config-mnt/$(basename "$dev")"
+            mkdir -p "$dir"
+            if sudo mount -o ro "$dev" "$dir" 2>/dev/null; then
+              for candidate in "$dir"/boot/config-* "$dir"/config-* "$dir"/usr/src/linux-headers-*/.config; do
+                if sudo test -f "$candidate"; then
+                  sudo cp "$candidate" "$RUNNER_TEMP/fnnas-kernel.config"
+                  break 2
+                fi
+              done
+              sudo umount "$dir"
+            fi
+          done
+
+          test -s "$RUNNER_TEMP/fnnas-kernel.config" || {
+            echo "FnNAS kernel config was not found in the source image" >&2
+            exit 1
+          }
+
       - name: Build 6.18 kernel with H616 EMAC1 and AC300 support
         run: |
           set -euo pipefail
           kernel="$RUNNER_TEMP/linux"
           git clone --depth=1 --branch main https://github.com/ophub/linux-6.18.y.git "$kernel"
 
+          mkdir -p "$RUNNER_TEMP/kernel-build"
+          cp "$RUNNER_TEMP/fnnas-kernel.config" "$RUNNER_TEMP/kernel-build/.config"
           make -C "$kernel" O="$RUNNER_TEMP/kernel-build" \
-            ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- defconfig
+            ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
 
           "$kernel/scripts/config" --file "$RUNNER_TEMP/kernel-build/.config" \
             --enable AC300_PHY \
@@ -51,17 +92,6 @@ jobs:
           make -C "$kernel" O="$RUNNER_TEMP/kernel-build" \
             ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
             INSTALL_MOD_PATH="$RUNNER_TEMP/modules" modules_install
-
-      - name: Download FnNAS image and build H616 artifacts
-        env:
-          IMAGE_URL: https://github.com/ophub/fnnas/releases/download/fnnas_allwinner_1254/fnnas_allwinner_ydzy-box_k6.18.6_2026.11.21.img.gz
-        run: |
-          set -euo pipefail
-          curl -fsSL --retry 3 "$IMAGE_URL" -o "$RUNNER_TEMP/source.img.gz"
-          gzip -t "$RUNNER_TEMP/source.img.gz"
-          gzip -dc "$RUNNER_TEMP/source.img.gz" > "$RUNNER_TEMP/experiment.img"
-          rm "$RUNNER_TEMP/source.img.gz"
-          test -s "$RUNNER_TEMP/experiment.img"
 
       - name: Clone U-Boot and rebuild exact-DRAM SPL
         env:

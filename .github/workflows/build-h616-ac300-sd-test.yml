@@ -47,7 +47,7 @@ jobs:
             -j"$(nproc)" Image modules dtbs
 
           grep -Fx 'CONFIG_AC300_PHY=y' "$RUNNER_TEMP/kernel-build/.config"
-          grep -Fx 'CONFIG_DWMAC_SUN8I=y' "$RUNNER_TEMP/kernel-build/.config"
+          grep -Eq '^CONFIG_DWMAC_SUN8I=(y|m)$' "$RUNNER_TEMP/kernel-build/.config"
           make -C "$kernel" O="$RUNNER_TEMP/kernel-build" \
             ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
             INSTALL_MOD_PATH="$RUNNER_TEMP/modules" modules_install

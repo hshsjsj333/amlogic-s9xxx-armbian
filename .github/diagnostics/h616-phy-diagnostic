@@ -1,0 +1,66 @@
+#!/bin/sh
+
+set -u
+
+printf '\n========== H616 Ethernet PHY diagnostics ==========\n'
+printf 'Time: '
+date -u
+printf '\nKernel:\n'
+uname -a
+
+printf '\nKernel command line:\n'
+cat /proc/cmdline
+
+printf '\nMDIO PHY devices:\n'
+found_phy=0
+for phy in /sys/bus/mdio_bus/devices/*; do
+	[ -e "$phy" ] || continue
+	found_phy=1
+	printf '\n%s\n' "$phy"
+	for property in phy_id modalias uevent; do
+		if [ -r "$phy/$property" ]; then
+			printf '%s: ' "$property"
+			cat "$phy/$property"
+		fi
+	done
+	if [ -L "$phy/driver" ]; then
+		printf 'driver: '
+		readlink -f "$phy/driver"
+	else
+		printf 'driver: none\n'
+	fi
+done
+if [ "$found_phy" -eq 0 ]; then
+	printf 'No MDIO PHY devices found\n'
+fi
+
+printf '\nNetwork interfaces:\n'
+for interface in /sys/class/net/*; do
+	[ -e "$interface" ] || continue
+	name=${interface##*/}
+	printf '\n%s\n' "$name"
+	for property in operstate carrier address; do
+		if [ -r "$interface/$property" ]; then
+			printf '%s: ' "$property"
+			cat "$interface/$property" 2>/dev/null || true
+		fi
+	done
+	if [ -L "$interface/device/driver" ]; then
+		printf 'device driver: '
+		readlink -f "$interface/device/driver"
+	fi
+done
+
+if command -v ethtool >/dev/null 2>&1; then
+	printf '\nethtool -i eth0:\n'
+	ethtool -i eth0 2>&1 || true
+fi
+
+if command -v ip >/dev/null 2>&1; then
+	printf '\nip -details link show dev eth0:\n'
+	ip -details link show dev eth0 2>&1 || true
+fi
+
+printf '\nRelevant kernel messages:\n'
+dmesg | grep -Ei 'ac300|ac200|mdio|phy|dwmac|eth0' || true
+printf '\n========== End H616 Ethernet PHY diagnostics ==========\n\n'

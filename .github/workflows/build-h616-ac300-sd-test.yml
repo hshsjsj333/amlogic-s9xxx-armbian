@@ -1,4 +1,4 @@
-name: Build H616 AC300 Ethernet SD test
+name: Build H616 AC300 Ethernet SD diagnostic
 
 on:
   workflow_dispatch:
@@ -194,10 +194,44 @@ jobs:
           test "$found_root" -eq 1
           sync
 
+      - name: Install serial PHY diagnostics
+        run: |
+          set -euo pipefail
+          image="$RUNNER_TEMP/experiment.img"
+          loop=$(sudo losetup --find --partscan --show "$image")
+          trap 'sudo umount -R "$RUNNER_TEMP/diagnostics-mnt" 2>/dev/null || true; sudo losetup -d "$loop" 2>/dev/null || true' EXIT
+          mkdir -p "$RUNNER_TEMP/diagnostics-mnt"
+
+          found_root=0
+          for dev in "${loop}"p*; do
+            [ -b "$dev" ] || continue
+            dir="$RUNNER_TEMP/diagnostics-mnt/$(basename "$dev")"
+            mkdir -p "$dir"
+            if sudo mount -o ro "$dev" "$dir" 2>/dev/null; then
+              if sudo test -d "$dir/lib/modules"; then
+                sudo mount -o remount,rw "$dir"
+                sudo install -D -m 0755 \
+                  "$GITHUB_WORKSPACE/.github/diagnostics/h616-phy-diagnostic" \
+                  "$dir/usr/local/sbin/h616-phy-diagnostic"
+                sudo install -D -m 0644 \
+                  "$GITHUB_WORKSPACE/.github/diagnostics/h616-phy-diagnostic.service" \
+                  "$dir/etc/systemd/system/h616-phy-diagnostic.service"
+                sudo install -d "$dir/etc/systemd/system/multi-user.target.wants"
+                sudo ln -s ../h616-phy-diagnostic.service \
+                  "$dir/etc/systemd/system/multi-user.target.wants/h616-phy-diagnostic.service"
+                found_root=1
+              fi
+              sudo umount "$dir"
+            fi
+          done
+
+          test "$found_root" -eq 1
+          sync
+
       - name: Compress SD test image
         run: |
           set -euo pipefail
-          output="$RUNNER_TEMP/fnnas_h616_m1906_ac300_sd_test.img.gz"
+          output="$RUNNER_TEMP/fnnas_h616_m1906_ac300_serial_diagnostic.img.gz"
           gzip -1 -n -c "$RUNNER_TEMP/experiment.img" > "$output"
           gzip -t "$output"
           sha256sum "$output" | tee "$RUNNER_TEMP/image.sha256"
@@ -206,8 +240,8 @@ jobs:
       - name: Upload SD test image
         uses: actions/upload-artifact@v4
         with:
-          name: fnnas-h616-m1906-ac300-ethernet-sd-test
-          path: ${{ runner.temp }}/fnnas_h616_m1906_ac300_sd_test.img.gz
+          name: fnnas-h616-m1906-ac300-serial-diagnostic
+          path: ${{ runner.temp }}/fnnas_h616_m1906_ac300_serial_diagnostic.img.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

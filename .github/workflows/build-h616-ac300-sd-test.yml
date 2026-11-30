@@ -174,6 +174,11 @@ jobs:
               elif sudo test -d "$dir/lib/modules"; then
                 sudo mount -o remount,rw "$dir"
                 release=$(cat "$RUNNER_TEMP/kernel-build/include/config/kernel.release")
+                for old_release in "$dir"/lib/modules/*; do
+                  [ -d "$old_release" ] || continue
+                  [ "$(basename "$old_release")" = "$release" ] && continue
+                  sudo rm -rf "$old_release"
+                done
                 sudo rm -rf "$dir/lib/modules/$release"
                 sudo cp -a "$RUNNER_TEMP/modules/lib/modules/$release" "$dir/lib/modules/"
                 found_root=1

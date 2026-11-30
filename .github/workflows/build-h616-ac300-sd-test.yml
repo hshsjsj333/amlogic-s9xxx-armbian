@@ -91,7 +91,8 @@ jobs:
           grep -Eq '^CONFIG_DWMAC_SUN8I=(y|m)$' "$RUNNER_TEMP/kernel-build/.config"
           make -C "$kernel" O="$RUNNER_TEMP/kernel-build" \
             ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \
-            INSTALL_MOD_PATH="$RUNNER_TEMP/modules" modules_install
+            INSTALL_MOD_PATH="$RUNNER_TEMP/modules" \
+            INSTALL_MOD_STRIP=1 modules_install
 
       - name: Clone U-Boot and rebuild exact-DRAM SPL
         env:

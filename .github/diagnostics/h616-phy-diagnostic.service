@@ -1,13 +1,10 @@
 [Unit]
 Description=Display H616 Ethernet PHY diagnostics on the serial console
 After=systemd-udev-settle.service
-Before=multi-user.target
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/h616-phy-diagnostic
-StandardOutput=journal+console
-StandardError=journal+console
 
 [Install]
 WantedBy=multi-user.target

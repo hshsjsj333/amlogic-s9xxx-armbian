@@ -219,6 +219,13 @@ jobs:
                 sudo install -d "$dir/etc/systemd/system/multi-user.target.wants"
                 sudo ln -s ../h616-phy-diagnostic.service \
                   "$dir/etc/systemd/system/multi-user.target.wants/h616-phy-diagnostic.service"
+                sudo install -d "$dir/etc/systemd/system/default.target.wants"
+                sudo ln -s ../h616-phy-diagnostic.service \
+                  "$dir/etc/systemd/system/default.target.wants/h616-phy-diagnostic.service"
+                sudo test -x "$dir/usr/local/sbin/h616-phy-diagnostic"
+                sudo test -f "$dir/etc/systemd/system/h616-phy-diagnostic.service"
+                sudo test -L "$dir/etc/systemd/system/multi-user.target.wants/h616-phy-diagnostic.service"
+                sudo test -L "$dir/etc/systemd/system/default.target.wants/h616-phy-diagnostic.service"
                 found_root=1
               fi
               sudo umount "$dir"

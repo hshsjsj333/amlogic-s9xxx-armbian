@@ -38,7 +38,8 @@ jobs:
             --enable STMMAC_ETH \
             --enable DWMAC_SUNXI \
             --enable DWMAC_SUN8I \
-            --enable PINCTRL_SUN50I_H616
+            --enable PINCTRL_SUN50I_H616 \
+            --disable DWMAC_SOCFPGA
           make -C "$kernel" O="$RUNNER_TEMP/kernel-build" \
             ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
           make -C "$kernel" O="$RUNNER_TEMP/kernel-build" \

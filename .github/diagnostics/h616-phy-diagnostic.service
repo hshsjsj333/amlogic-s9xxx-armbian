@@ -1,10 +1,16 @@
 [Unit]
 Description=Display H616 Ethernet PHY diagnostics on the serial console
-After=systemd-udev-settle.service
+Before=serial-getty@ttyS0.service
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/h616-phy-diagnostic
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/ttyS0
+TTYReset=yes
+TTYVHangup=no
+TTYVTDisallocate=no
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=serial-getty@ttyS0.service

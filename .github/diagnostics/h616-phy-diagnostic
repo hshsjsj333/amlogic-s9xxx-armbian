@@ -2,8 +2,6 @@
 
 set -u
 
-exec > /dev/console 2>&1
-
 printf '\n========== H616 Ethernet PHY diagnostics ==========\n'
 printf 'Time: '
 date -u

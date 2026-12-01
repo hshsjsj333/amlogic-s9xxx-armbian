@@ -20,7 +20,7 @@ class MiiIoctlData(ctypes.Structure):
 class Ifreq(ctypes.Structure):
     _fields_ = [
         ("name", ctypes.c_char * 16),
-        ("data", ctypes.c_void_p),
+        ("mii", MiiIoctlData),
         ("padding", ctypes.c_ubyte * 16),
     ]
 
@@ -35,24 +35,22 @@ def ioctl_error():
     return OSError(error, errno.errorcode.get(error, "ioctl failed"))
 
 
-def read_register(sock, ifreq, mii, phy_id, reg_num):
-    mii.phy_id = phy_id
-    mii.reg_num = reg_num
+def read_register(sock, ifreq, phy_id, reg_num):
+    ifreq.mii.phy_id = phy_id
+    ifreq.mii.reg_num = reg_num
     if libc.ioctl(sock.fileno(), SIOCGMIIREG, ctypes.byref(ifreq)) < 0:
         raise ioctl_error()
-    return mii.val_out
+    return ifreq.mii.val_out
 
 
-mii = MiiIoctlData()
 ifreq = Ifreq()
 ifreq.name = b"eth0"
-ifreq.data = ctypes.addressof(mii)
 
 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
     if libc.ioctl(sock.fileno(), SIOCGMIIPHY, ctypes.byref(ifreq)) < 0:
         raise ioctl_error()
 
-    phy_id = mii.phy_id
+    phy_id = ifreq.mii.phy_id
     print("MDIO PHY address:", phy_id)
 
     registers = (
@@ -64,11 +62,11 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         (5, "Link partner ability"),
     )
     for reg, name in registers:
-        value = read_register(sock, ifreq, mii, phy_id, reg)
+        value = read_register(sock, ifreq, phy_id, reg)
         print(f"PHY {phy_id:02d} reg {reg:02d} {name}: 0x{value:04x}")
 
-    print("Second BMSR read:", f"0x{read_register(sock, ifreq, mii, phy_id, 1):04x}")
+    print("Second BMSR read:", f"0x{read_register(sock, ifreq, phy_id, 1):04x}")
 
     for reg in (0, 1, 2, 5, 6):
-        value = read_register(sock, ifreq, mii, 16, reg)
+        value = read_register(sock, ifreq, 16, reg)
         print(f"AC300 config PHY 16 reg {reg:02d}: 0x{value:04x}")

@@ -11,6 +11,14 @@ uname -a
 printf '\nKernel command line:\n'
 cat /proc/cmdline
 
+printf '\nBring eth0 up and allow link negotiation:\n'
+if command -v ip >/dev/null 2>&1; then
+	ip link set dev eth0 up
+	sleep 8
+else
+	printf 'ip command not found; leaving eth0 unchanged\n'
+fi
+
 printf '\nMDIO PHY devices:\n'
 found_phy=0
 for phy in /sys/bus/mdio_bus/devices/*; do
@@ -54,6 +62,8 @@ done
 if command -v ethtool >/dev/null 2>&1; then
 	printf '\nethtool -i eth0:\n'
 	ethtool -i eth0 2>&1 || true
+	printf '\nethtool eth0 link status:\n'
+	ethtool eth0 2>&1 || true
 fi
 
 if command -v ip >/dev/null 2>&1; then

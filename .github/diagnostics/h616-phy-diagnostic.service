@@ -1,5 +1,7 @@
 [Unit]
 Description=Display H616 Ethernet PHY diagnostics on the serial console
+Wants=NetworkManager.service
+After=NetworkManager.service
 Before=serial-getty@ttyS0.service
 
 [Service]

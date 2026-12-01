@@ -1,0 +1,77 @@
+diff --git a/drivers/net/phy/ac300-phy.c b/drivers/net/phy/ac300-phy.c
+index 0000000..0000000 100644
+--- a/drivers/net/phy/ac300-phy.c
++++ b/drivers/net/phy/ac300-phy.c
+@@ -74,6 +74,8 @@ static int ac300_phy_disable(struct phy_device *phydev)
+ 	u16 val;
+ 	int ret;
+ 
++	dev_info(&phydev->mdio.dev, "AC300 PHY disable requested\n");
++
+ 	val = 0x1f00 | FIELD_PREP(AC300_REG00_EPHY_CLK_SEL_MASK, AC300_REG00_EPHY_CLK_SEL_24M);
+ 	ret = mdiobus_write(bus, cfg_addr, 0x00, val);
+ 	if (ret)
+@@ -86,7 +88,11 @@ static int ac300_phy_disable(struct phy_device *phydev)
+ 	if (ret)
+ 		return ret;
+ 
+-	return mdiobus_write(bus, cfg_addr, 0x06, AC300_REG06_SHUTDOWN);
++	ret = mdiobus_write(bus, cfg_addr, 0x06, AC300_REG06_SHUTDOWN);
++	if (!ret)
++		dev_info(&phydev->mdio.dev, "AC300 PHY shutdown completed\n");
++
++	return ret;
+ }
+ 
+ static int ac300_phy_enable(struct phy_device *phydev)
+@@ -97,6 +103,8 @@ static int ac300_phy_enable(struct phy_device *phydev)
+ 	u16 val;
+ 	int ret;
+ 
++	dev_info(&phydev->mdio.dev, "AC300 PHY enable requested\n");
++
+ 	/* Step 1: release reset */
+ 	val = 0x1f00 | FIELD_PREP(AC300_REG00_EPHY_CLK_SEL_MASK, AC300_REG00_EPHY_CLK_SEL_24M) |
+ 	      AC300_REG00_EPHY_RESET_INVALID | AC300_REG00_CHIP_RESET;
+@@ -159,5 +167,7 @@ static int ac300_phy_enable(struct phy_device *phydev)
+ 		return ret;
+ 	msleep(100);
+ 
++	dev_info(&phydev->mdio.dev, "AC300 PHY enable completed\n");
++
+ 	return 0;
+ }
+@@ -302,19 +312,31 @@ static void ac300_phy_remove(struct phy_device *phydev)
+ static int ac300_phy_suspend(struct phy_device *phydev)
+ {
+ 	int ret;
+ 
++	dev_info(&phydev->mdio.dev, "AC300 PHY suspend requested\n");
++
+ 	ret = ac300_phy_disable(phydev);
+ 	if (ret)
+ 		return ret;
+-	return genphy_suspend(phydev);
++
++	ret = genphy_suspend(phydev);
++	dev_info(&phydev->mdio.dev, "AC300 PHY suspend completed: %d\n", ret);
++
++	return ret;
+ }
+ 
+ static int ac300_phy_resume(struct phy_device *phydev)
+ {
+ 	int ret;
+ 
++	dev_info(&phydev->mdio.dev, "AC300 PHY resume requested\n");
++
+ 	ret = ac300_phy_enable(phydev);
+ 	if (ret)
+ 		return ret;
+-	return genphy_resume(phydev);
++
++	ret = genphy_resume(phydev);
++	dev_info(&phydev->mdio.dev, "AC300 PHY resume completed: %d\n", ret);
++
++	return ret;
+ }

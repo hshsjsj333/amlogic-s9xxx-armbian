@@ -68,6 +68,7 @@ jobs:
           set -euo pipefail
           kernel="$RUNNER_TEMP/linux"
           git clone --depth=1 --branch main https://github.com/ophub/linux-6.18.y.git "$kernel"
+          git -C "$kernel" apply "$GITHUB_WORKSPACE/.github/patches/ac300-phy-lifecycle-debug.patch"
 
           mkdir -p "$RUNNER_TEMP/kernel-build"
           cp "$RUNNER_TEMP/fnnas-kernel.config" "$RUNNER_TEMP/kernel-build/.config"

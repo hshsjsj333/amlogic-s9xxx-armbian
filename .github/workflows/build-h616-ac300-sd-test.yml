@@ -219,6 +219,9 @@ jobs:
                 sudo install -D -m 0755 \
                   "$GITHUB_WORKSPACE/.github/diagnostics/h616-phy-diagnostic" \
                   "$dir/usr/local/sbin/h616-phy-diagnostic"
+                sudo install -D -m 0755 \
+                  "$GITHUB_WORKSPACE/.github/diagnostics/h616-phy-registers.py" \
+                  "$dir/usr/local/sbin/h616-phy-registers.py"
                 sudo install -D -m 0644 \
                   "$GITHUB_WORKSPACE/.github/diagnostics/h616-phy-diagnostic.service" \
                   "$dir/etc/systemd/system/h616-phy-diagnostic.service"
@@ -226,6 +229,7 @@ jobs:
                 sudo ln -s ../h616-phy-diagnostic.service \
                   "$dir/etc/systemd/system/serial-getty@ttyS0.service.wants/h616-phy-diagnostic.service"
                 sudo test -x "$dir/usr/local/sbin/h616-phy-diagnostic"
+                sudo test -x "$dir/usr/local/sbin/h616-phy-registers.py"
                 sudo test -f "$dir/etc/systemd/system/h616-phy-diagnostic.service"
                 sudo test -L "$dir/etc/systemd/system/serial-getty@ttyS0.service.wants/h616-phy-diagnostic.service"
                 found_root=1

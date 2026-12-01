@@ -66,6 +66,11 @@ if command -v ethtool >/dev/null 2>&1; then
 	ethtool eth0 2>&1 || true
 fi
 
+if [ -x /usr/local/sbin/h616-phy-registers.py ]; then
+	printf '\nAC300 read-only MDIO register dump:\n'
+	/usr/local/sbin/h616-phy-registers.py 2>&1 || true
+fi
+
 if command -v ip >/dev/null 2>&1; then
 	printf '\nip -details link show dev eth0:\n'
 	ip -details link show dev eth0 2>&1 || true

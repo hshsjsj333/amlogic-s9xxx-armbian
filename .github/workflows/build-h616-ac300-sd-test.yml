@@ -82,7 +82,7 @@ jobs:
             --enable DWMAC_SUN8I \
             --enable PINCTRL_SUN50I_H616 \
             --enable PWM \
-            --enable PWM_SUN4I \
+            --enable PWM_SUNXI_ENHANCE \
             --enable COMMON_CLK_PWM \
             --disable DWMAC_SOCFPGA
           make -C "$kernel" O="$RUNNER_TEMP/kernel-build" \
@@ -95,7 +95,7 @@ jobs:
           grep -Fx '# CONFIG_AC200_PHY is not set' "$RUNNER_TEMP/kernel-build/.config"
           grep -Eq '^CONFIG_DWMAC_SUN8I=(y|m)$' "$RUNNER_TEMP/kernel-build/.config"
           grep -Fx 'CONFIG_PWM=y' "$RUNNER_TEMP/kernel-build/.config"
-          grep -Fx 'CONFIG_PWM_SUN4I=y' "$RUNNER_TEMP/kernel-build/.config"
+          grep -Fx 'CONFIG_PWM_SUNXI_ENHANCE=y' "$RUNNER_TEMP/kernel-build/.config"
           grep -Fx 'CONFIG_COMMON_CLK_PWM=y' "$RUNNER_TEMP/kernel-build/.config"
           make -C "$kernel" O="$RUNNER_TEMP/kernel-build" \
             ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- \

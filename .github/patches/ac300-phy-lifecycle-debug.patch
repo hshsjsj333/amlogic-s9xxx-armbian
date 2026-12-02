@@ -33,10 +33,23 @@ index 0000000..0000000 100644
  	/* Step 1: release reset */
  	val = 0x1f00 | FIELD_PREP(AC300_REG00_EPHY_CLK_SEL_MASK, AC300_REG00_EPHY_CLK_SEL_24M) |
  	      AC300_REG00_EPHY_RESET_INVALID | AC300_REG00_CHIP_RESET;
-@@ -159,5 +167,7 @@ static int ac300_phy_enable(struct phy_device *phydev)
+@@ -159,5 +167,20 @@ static int ac300_phy_enable(struct phy_device *phydev)
  		return ret;
  	msleep(100);
  
++	{
++		int id1 = phy_read(phydev, MII_PHYSID1);
++		int id2 = phy_read(phydev, MII_PHYSID2);
++		int bmcr = phy_read(phydev, MII_BMCR);
++		int bmsr = phy_read(phydev, MII_BMSR);
++		int cfg00 = mdiobus_read(bus, cfg_addr, 0x00);
++		int cfg06 = mdiobus_read(bus, cfg_addr, 0x06);
++
++		dev_info(&phydev->mdio.dev,
++			 "AC300 post-enable MDIO: id1=%d id2=%d bmcr=%d bmsr=%d cfg00=%d cfg06=%d\n",
++			 id1, id2, bmcr, bmsr, cfg00, cfg06);
++	}
++
 +	dev_info(&phydev->mdio.dev, "AC300 PHY enable completed\n");
 +
  	return 0;

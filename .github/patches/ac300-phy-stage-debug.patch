@@ -1,0 +1,70 @@
+diff --git a/drivers/net/phy/ac300-phy.c b/drivers/net/phy/ac300-phy.c
+--- a/drivers/net/phy/ac300-phy.c
++++ b/drivers/net/phy/ac300-phy.c
+@@ -95,6 +95,24 @@
+ 	return ret;
+ }
+ 
++static void ac300_phy_log_regs(struct phy_device *phydev, const char *stage)
++{
++	struct mii_bus *bus = phydev->mdio.bus;
++	int cfg_addr = 16 + phydev->mdio.addr;
++	int id1 = phy_read(phydev, MII_PHYSID1);
++	int id2 = phy_read(phydev, MII_PHYSID2);
++	int bmcr = phy_read(phydev, MII_BMCR);
++	int bmsr = phy_read(phydev, MII_BMSR);
++	int cfg00 = mdiobus_read(bus, cfg_addr, 0x00);
++	int cfg01 = mdiobus_read(bus, cfg_addr, 0x01);
++	int cfg05 = mdiobus_read(bus, cfg_addr, 0x05);
++	int cfg06 = mdiobus_read(bus, cfg_addr, 0x06);
++
++	dev_info(&phydev->mdio.dev,
++		 "AC300 %s: id1=%d id2=%d bmcr=%d bmsr=%d cfg00=%d cfg01=%d cfg05=%d cfg06=%d\n",
++		 stage, id1, id2, bmcr, bmsr, cfg00, cfg01, cfg05, cfg06);
++}
++
+ static int ac300_phy_enable(struct phy_device *phydev)
+ {
+ 	struct ac300_phy_priv *priv = phydev->priv;
+@@ -105,5 +123,6 @@
+ 	dev_info(&phydev->mdio.dev, "AC300 PHY enable requested\n");
+ 
++	ac300_phy_log_regs(phydev, "before first config write");
+ 	/* Step 1: release reset */
+ 	val = 0x1f00 | FIELD_PREP(AC300_REG00_EPHY_CLK_SEL_MASK, AC300_REG00_EPHY_CLK_SEL_24M) |
+ 	      AC300_REG00_EPHY_RESET_INVALID | AC300_REG00_CHIP_RESET;
+@@ -112,5 +131,6 @@
+ 	if (ret)
+ 		return ret;
+ 	msleep(10);
++	ac300_phy_log_regs(phydev, "after reset release");
+ 
+ 	/* Step 2: clk gating */
+@@ -119,5 +139,6 @@
+ 	if (ret)
+ 		return ret;
+ 	msleep(10);
++	ac300_phy_log_regs(phydev, "after clock gating");
+ 
+ 	/* Step 2.5: Apply System BIAS Calibration */
+@@ -130,5 +151,6 @@
+ 	if (ret)
+ 		return ret;
+ 	msleep(10);
++	ac300_phy_log_regs(phydev, "after bias calibration");
+ 
+ 	/* Step 3: SYS_IO setup */
+@@ -138,5 +160,6 @@
+ 	if (ret)
+ 		return ret;
+ 	msleep(10);
++	ac300_phy_log_regs(phydev, "after SYS_IO setup");
+ 
+ 	/* Step 4: RMII Mode, SHUTDOWN=0, calibration & LED polarity */
+@@ -150,5 +173,6 @@
+ 	if (ret)
+ 		return ret;
+ 	msleep(100);
++	ac300_phy_log_regs(phydev, "after RMII setup");
+ 
+ 	{

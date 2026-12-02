@@ -1,12 +1,13 @@
 name: Build H616 AC300 Ethernet SD diagnostic
 
 on:
-  push:
-    branches:
-      - copilot/h616-serial-phy-diagnostics
-    paths:
-      - .github/workflows/build-h616-ac300-sd-test.yml
   workflow_dispatch:
+    inputs:
+      patch_only:
+        description: Reuse the last successful image and only patch the AC300 DTB
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   actions: read
@@ -14,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch'
+    if: inputs.patch_only != true
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
 
@@ -289,7 +290,7 @@ jobs:
           retention-days: 7
 
   patch-image:
-    if: github.event_name == 'push'
+    if: inputs.patch_only == true
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
 

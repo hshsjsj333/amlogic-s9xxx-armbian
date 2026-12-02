@@ -1,0 +1,112 @@
+name: Patch H616 AC300 DTB for MDIO probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  patch-image:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+
+    steps:
+      - name: Download the latest successful diagnostic image
+        uses: actions/download-artifact@v4
+        with:
+          name: fnnas-h616-m1906-ac300-serial-diagnostic
+          run-id: 46827044179
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/input
+
+      - name: Install device tree compiler
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y device-tree-compiler
+
+      - name: Remove the fixed PHY ID from the test image
+        run: |
+          set -euo pipefail
+          source_image=$(find "$RUNNER_TEMP/input" -type f -name '*.img.gz' -print -quit)
+          test -n "$source_image"
+          gzip -t "$source_image"
+          gzip -dc "$source_image" > "$RUNNER_TEMP/probe.img"
+
+          loop=$(sudo losetup --find --partscan --show "$RUNNER_TEMP/probe.img")
+          mountpoint="$RUNNER_TEMP/boot"
+          mkdir -p "$mountpoint"
+          mounted=0
+          cleanup() {
+            if [ "$mounted" -eq 1 ]; then
+              sudo umount "$mountpoint"
+            fi
+            sudo losetup -d "$loop"
+          }
+          trap cleanup EXIT
+
+          bootpart=
+          for part in "${loop}"p*; do
+            [ -b "$part" ] || continue
+            if sudo mount -o ro "$part" "$mountpoint" 2>/dev/null; then
+              if sudo test -f "$mountpoint/boot.scr"; then
+                bootpart="$part"
+                mounted=1
+                break
+              fi
+              sudo umount "$mountpoint"
+            fi
+          done
+          test -n "$bootpart"
+          sudo mount -o remount,rw "$mountpoint"
+
+          dtb="$mountpoint/dtb/allwinner/sun50i-h616-ydzy-box.dtb"
+          sudo test -f "$dtb"
+          dtc -q -I dtb -O dts -o "$RUNNER_TEMP/ydzy-box.dts" "$dtb"
+          python3 - "$RUNNER_TEMP/ydzy-box.dts" <<'PY'
+          import pathlib
+          import sys
+
+          path = pathlib.Path(sys.argv[1])
+          dts = path.read_text()
+          fixed_id = '"ethernet-phy-id0044.1400\\0'
+          if dts.count(fixed_id) != 1:
+              raise SystemExit("Expected exactly one fixed AC300 PHY ID in the DTB")
+          path.write_text(dts.replace(fixed_id, '"', 1))
+          PY
+          dtc -q -I dts -O dtb -o "$RUNNER_TEMP/ydzy-box.dtb" \
+            "$RUNNER_TEMP/ydzy-box.dts"
+          dtc -q -I dtb -O dts -o "$RUNNER_TEMP/verify.dts" \
+            "$RUNNER_TEMP/ydzy-box.dtb"
+          python3 - "$RUNNER_TEMP/verify.dts" <<'PY'
+          import pathlib
+          import sys
+
+          dts = pathlib.Path(sys.argv[1]).read_text()
+          if "ethernet-phy-id0044.1400" in dts:
+              raise SystemExit("Fixed PHY ID remains in the DTB")
+          if "allwinner,sun50i-h618-ac300-ephy" not in dts:
+              raise SystemExit("AC300 PHY compatible was removed")
+          PY
+          sudo install -m 0644 "$RUNNER_TEMP/ydzy-box.dtb" "$dtb"
+
+      - name: Compress the SD test image
+        run: |
+          set -euo pipefail
+          gzip -1 -n -c "$RUNNER_TEMP/probe.img" \
+            > "$RUNNER_TEMP/fnnas_h616_m1906_ac300_mdio_probe.img.gz"
+          gzip -t "$RUNNER_TEMP/fnnas_h616_m1906_ac300_mdio_probe.img.gz"
+          sha256sum "$RUNNER_TEMP/fnnas_h616_m1906_ac300_mdio_probe.img.gz" \
+            | tee "$RUNNER_TEMP/image.sha256"
+          cat "$RUNNER_TEMP/image.sha256" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the MDIO probe image
+        uses: actions/upload-artifact@v4
+        with:
+          name: fnnas-h616-m1906-ac300-mdio-probe
+          path: ${{ runner.temp }}/fnnas_h616_m1906_ac300_mdio_probe.img.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

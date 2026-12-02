@@ -181,6 +181,26 @@ jobs:
               if sudo test -f "$dir/boot.scr"; then
                 sudo mount -o remount,rw "$dir"
                 sudo install -m 0644 "$RUNNER_TEMP/kernel-build/arch/arm64/boot/Image" "$dir/Image"
+                dtb="$dir/dtb/allwinner/sun50i-h616-ydzy-box.dtb"
+                test -f "$dtb"
+                dtc="$RUNNER_TEMP/kernel-build/scripts/dtc/dtc"
+                test -x "$dtc"
+                "$dtc" -q -I dtb -O dts \
+                  -o "$RUNNER_TEMP/ydzy-box.dts" "$dtb"
+                python3 - "$RUNNER_TEMP/ydzy-box.dts" <<'PY'
+          import pathlib
+          import sys
+
+          path = pathlib.Path(sys.argv[1])
+          dts = path.read_text()
+          fixed_id = '"ethernet-phy-id0044.1400\\0'
+          if dts.count(fixed_id) != 1:
+              raise SystemExit("Expected exactly one fixed AC300 PHY ID in the DTB")
+          path.write_text(dts.replace(fixed_id, "", 1))
+          PY
+                "$dtc" -q -I dts -O dtb \
+                  -o "$RUNNER_TEMP/ydzy-box.dtb" "$RUNNER_TEMP/ydzy-box.dts"
+                sudo install -m 0644 "$RUNNER_TEMP/ydzy-box.dtb" "$dtb"
                 found_boot=1
               elif sudo test -d "$dir/lib/modules"; then
                 sudo mount -o remount,rw "$dir"

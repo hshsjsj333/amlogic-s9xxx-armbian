@@ -1,6 +1,11 @@
 name: Patch H616 AC300 DTB for MDIO probe
 
 on:
+  push:
+    branches:
+      - copilot/h616-serial-phy-diagnostics
+    paths:
+      - .github/workflows/patch-h616-ac300-mdio-probe.yml
   workflow_dispatch:
 
 permissions:

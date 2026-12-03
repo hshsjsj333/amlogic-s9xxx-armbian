@@ -12,29 +12,32 @@ jobs:
     timeout-minutes: 90
 
     steps:
-      - name: Download FnNAS image and legacy H618 SPL
+      - name: Download the tested FnNAS image and YDZY-box bootloader
         env:
           IMAGE_URL: https://github.com/ophub/fnnas/releases/download/fnnas_allwinner_1254/fnnas_allwinner_ydzy-box_k6.18.6_2026.11.21.img.gz
-          SPL_URL: https://raw.githubusercontent.com/ophub/u-boot/dca144ecaa84c2d72f61b24e37005547e897a2b2/u-boot/allwinner/x98h/u-boot-sunxi-with-spl.bin
-          SPL_SHA256: 4c6afa2ef90610318dbd4f9a201a432610eb0eb025afd06e8d7bf69c17309e96
+          IMAGE_SHA256: f768a450ced1303fb66f2c2ec16f395f9b3015b2e2ad50c3b3d1682018943a9b
+          UBOOT_URL: https://raw.githubusercontent.com/ophub/u-boot/ceae81edc1ffc4d7e05f848a2408371389948538/u-boot/allwinner/ydzy-box/u-boot-sunxi-with-spl.bin
+          UBOOT_SHA256: 59e34d4eb2656e3646d8ffb131c27588c75d894f79690763a81005928d5f7e61
         run: |
           set -euo pipefail
           curl -fsSL --retry 3 "$IMAGE_URL" -o "$RUNNER_TEMP/source.img.gz"
-          curl -fsSL --retry 3 "$SPL_URL" -o "$RUNNER_TEMP/legacy-spl.bin"
-          echo "$SPL_SHA256  $RUNNER_TEMP/legacy-spl.bin" | sha256sum --check
+          echo "$IMAGE_SHA256  $RUNNER_TEMP/source.img.gz" | sha256sum --check
+          curl -fsSL --retry 3 "$UBOOT_URL" -o "$RUNNER_TEMP/ydzy-box-u-boot.bin"
+          echo "$UBOOT_SHA256  $RUNNER_TEMP/ydzy-box-u-boot.bin" | sha256sum --check
+          test "$(stat -c %s "$RUNNER_TEMP/ydzy-box-u-boot.bin")" -eq 815104
           gzip -t "$RUNNER_TEMP/source.img.gz"
           gzip -dc "$RUNNER_TEMP/source.img.gz" > "$RUNNER_TEMP/experiment.img"
           rm "$RUNNER_TEMP/source.img.gz"
 
-      - name: Replace SPL in the disk image
+      - name: Replace the SD bootloader in the disk image
         run: |
           set -euo pipefail
-          python3 - "$RUNNER_TEMP/experiment.img" "$RUNNER_TEMP/legacy-spl.bin" <<'PY'
+          python3 - "$RUNNER_TEMP/experiment.img" "$RUNNER_TEMP/ydzy-box-u-boot.bin" <<'PY'
           import os
           import sys
 
-          image, spl_path = sys.argv[1:]
-          spl = open(spl_path, "rb").read()
+          image, uboot_path = sys.argv[1:]
+          uboot = open(uboot_path, "rb").read()
           first_sector_offset = 8192
           with open(image, "r+b") as disk:
               mbr = disk.read(512)
@@ -49,12 +52,12 @@ jobs:
               if not starts:
                   raise SystemExit("No MBR partitions found; refusing to patch")
               first_partition = min(starts)
-              spl_end = first_sector_offset // 512 + (len(spl) + 511) // 512
-              if first_partition <= spl_end:
-                  raise SystemExit("SPL would overlap the first partition; refusing to patch")
+              uboot_end = first_sector_offset // 512 + (len(uboot) + 511) // 512
+              if first_partition <= uboot_end:
+                  raise SystemExit("Bootloader would overlap the first partition; refusing to patch")
 
               disk.seek(first_sector_offset)
-              disk.write(spl)
+              disk.write(uboot)
               disk.flush()
               os.fsync(disk.fileno())
 
@@ -62,23 +65,23 @@ jobs:
               if disk.read(512) != mbr:
                   raise SystemExit("MBR changed unexpectedly")
               disk.seek(first_sector_offset)
-              if disk.read(len(spl)) != spl:
-                  raise SystemExit("SPL read-back verification failed")
+              if disk.read(len(uboot)) != uboot:
+                  raise SystemExit("Bootloader read-back verification failed")
           PY
 
       - name: Compress SD test image
         run: |
           set -euo pipefail
-          output="$RUNNER_TEMP/fnnas_h616_sd_test_legacy-2025.01-spl.img.gz"
+          output="$RUNNER_TEMP/fnnas_h616_sd_test_ydzy-box-u-boot.img.gz"
           gzip -1 -n -c "$RUNNER_TEMP/experiment.img" > "$output"
           gzip -t "$output"
           sha256sum "$output" | tee "$RUNNER_TEMP/image.sha256"
           {
-            echo "## H616 SD-only SPL experiment"
+            echo "## H616 SD-only YDZY-box bootloader test"
             echo
-            echo "The image file was patched at byte offset 8192; no block device or eMMC was accessed."
+            echo "The board-specific U-Boot was written into the image file at byte offset 8192; no block device or eMMC was accessed."
             echo "Flash this artifact to a spare SD card only. Do not run \`fnnas-install\` or install to eMMC."
-            echo "This legacy H618 SPL is an unverified compatibility experiment for the H616 M1906 board."
+            echo "The source image and U-Boot binary were verified against pinned SHA-256 checksums."
             echo
             echo '```'
             cat "$RUNNER_TEMP/image.sha256"
@@ -88,8 +91,8 @@ jobs:
       - name: Upload SD test image
         uses: actions/upload-artifact@v4
         with:
-          name: fnnas-h616-sd-test-legacy-spl
-          path: ${{ runner.temp }}/fnnas_h616_sd_test_legacy-2025.01-spl.img.gz
+          name: fnnas-h616-sd-test-ydzy-box-u-boot
+          path: ${{ runner.temp }}/fnnas_h616_sd_test_ydzy-box-u-boot.img.gz
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

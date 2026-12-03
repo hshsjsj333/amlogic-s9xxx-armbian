@@ -32,16 +32,56 @@ jobs:
             libncurses-dev pkg-config python3 python3-dev rsync \
             ccache gcc-aarch64-linux-gnu fdisk gdisk dosfstools e2fsprogs
 
-      - name: Download FnNAS image and build H616 artifacts
-        env:
-          IMAGE_URL: https://github.com/ophub/fnnas/releases/download/fnnas_allwinner_1254/fnnas_allwinner_ydzy-box_k6.18.6_2026.11.21.img.gz
+      - name: Download the known-good exact-DRAM SD image
+        uses: actions/download-artifact@v4
+        with:
+          name: fnnas-h616-m1906-exact-dram-axp305-sd-test
+          run-id: 46310391141
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: ${{ runner.temp }}/baseline
+
+      - name: Verify and unpack the known-good image
         run: |
           set -euo pipefail
-          curl -fsSL --retry 3 "$IMAGE_URL" -o "$RUNNER_TEMP/source.img.gz"
-          gzip -t "$RUNNER_TEMP/source.img.gz"
-          gzip -dc "$RUNNER_TEMP/source.img.gz" > "$RUNNER_TEMP/experiment.img"
-          rm "$RUNNER_TEMP/source.img.gz"
+          image=$(find "$RUNNER_TEMP/baseline" -type f -name '*.img.gz' -print -quit)
+          test -n "$image"
+          echo "3630077ce88fedcea41cb58c016026d5d2f3428d1a6588db5437fc25b91ce4f7  $image" \
+            | sha256sum --check
+          gzip -t "$image"
+          gzip -dc "$image" > "$RUNNER_TEMP/experiment.img"
           test -s "$RUNNER_TEMP/experiment.img"
+
+          python3 - "$RUNNER_TEMP/experiment.img" "$RUNNER_TEMP/bootloader.sha256" <<'PY'
+          import hashlib
+          import pathlib
+          import sys
+
+          image, checksum_file = sys.argv[1:]
+          with open(image, "rb") as disk:
+              mbr = disk.read(512)
+              if len(mbr) != 512 or mbr[510:512] != b"\x55\xaa":
+                  raise SystemExit("Expected an MBR disk image")
+              starts = [
+                  int.from_bytes(mbr[pos + 8:pos + 12], "little")
+                  for pos in range(446, 510, 16)
+                  if mbr[pos + 4] != 0
+              ]
+              if not starts:
+                  raise SystemExit("No MBR partitions found")
+              end = min(starts) * 512
+              if end <= 8192:
+                  raise SystemExit("Invalid first partition offset")
+              disk.seek(8192)
+              digest = hashlib.sha256()
+              remaining = end - 8192
+              while remaining:
+                  chunk = disk.read(min(1024 * 1024, remaining))
+                  if not chunk:
+                      raise SystemExit("Unexpected end of image in bootloader area")
+                  digest.update(chunk)
+                  remaining -= len(chunk)
+          pathlib.Path(checksum_file).write_text(digest.hexdigest() + "\n")
+          PY
 
       - name: Extract the FnNAS kernel configuration
         run: |
@@ -112,65 +152,6 @@ jobs:
             INSTALL_MOD_PATH="$RUNNER_TEMP/modules" \
             INSTALL_MOD_STRIP=1 modules_install
 
-      - name: Clone U-Boot and rebuild exact-DRAM SPL
-        env:
-          UBOOT_REF: 6d41f0a39d6423c8e57e92ebbe9f8c0333a63f72
-          ATF_REF: 87cc230066271910096e025cf07376dba6c361d8
-        run: |
-          set -euo pipefail
-          atf="$RUNNER_TEMP/arm-trusted-firmware"
-          git clone --filter=blob:none https://github.com/ARM-software/arm-trusted-firmware.git "$atf"
-          git -C "$atf" checkout --detach "$ATF_REF"
-          git -C "$atf" config submodule.dtc.url https://github.com/dgibson/dtc.git
-          git -C "$atf" submodule update --init contrib/dtc
-          make -C "$atf" PLAT=sun50i_h616 DEBUG=0 \
-            CROSS_COMPILE=aarch64-linux-gnu- bl31
-
-          uboot="$RUNNER_TEMP/u-boot"
-          git clone --filter=blob:none https://github.com/u-boot/u-boot.git "$uboot"
-          git -C "$uboot" checkout --detach "$UBOOT_REF"
-          git -C "$uboot" apply "$GITHUB_WORKSPACE/.github/patches/u-boot-h616-mmc-card-detect.patch"
-          make -C "$uboot" orangepi_zero2_defconfig
-          "$uboot/scripts/config" --file "$uboot/.config" \
-            --enable AXP305_POWER \
-            --enable SUNXI_DRAM_H616_DDR3_1333 \
-            --set-val DRAM_CLK 648 \
-            --set-val DRAM_SUN50I_H616_DX_ODT 0x03030303 \
-            --set-val DRAM_SUN50I_H616_DX_DRI 0x0e0e0e0e \
-            --set-val DRAM_SUN50I_H616_CA_DRI 0x1c1c \
-            --set-val DRAM_SUN50I_H616_ODT_EN 0x1 \
-            --set-val DRAM_SUN50I_H616_TPR0 0xc0001305 \
-            --set-val DRAM_SUN50I_H616_TPR2 0x0 \
-            --set-val DRAM_SUN50I_H616_TPR6 0x33808080 \
-            --set-val DRAM_SUN50I_H616_TPR10 0x002f0006 \
-            --set-val DRAM_SUN50I_H616_TPR11 0xffffdddd \
-            --set-val DRAM_SUN50I_H616_TPR12 0xfedf7657 \
-            --set-val AXP_DCDC4_VOLT 1500
-          make -C "$uboot" CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
-          make -C "$uboot" BL31="$RUNNER_TEMP/arm-trusted-firmware/build/sun50i_h616/release/bl31.bin" \
-            CROSS_COMPILE=aarch64-linux-gnu- -j"$(nproc)"
-
-          python3 - "$RUNNER_TEMP/experiment.img" "$uboot/u-boot-sunxi-with-spl.bin" <<'PY'
-          import os
-          import sys
-
-          image, spl_path = sys.argv[1:]
-          spl = open(spl_path, "rb").read()
-          disk_offset = 8192
-          with open(image, "r+b") as disk:
-              mbr = disk.read(512)
-              if len(mbr) != 512 or mbr[510:512] != b"\x55\xaa":
-                  raise SystemExit("Expected an MBR disk image")
-              starts = [int.from_bytes(mbr[o + 8:o + 12], "little")
-                        for o in range(446, 510, 16) if mbr[o + 4] != 0]
-              if not starts or min(starts) * 512 <= disk_offset + len(spl):
-                  raise SystemExit("SPL would overlap a partition")
-              disk.seek(disk_offset)
-              disk.write(spl)
-              disk.flush()
-              os.fsync(disk.fileno())
-          PY
-
       - name: Replace kernel and modules in the disk image
         run: |
           set -euo pipefail
@@ -229,6 +210,42 @@ jobs:
           test "$found_boot" -eq 1
           test "$found_root" -eq 1
           sync
+
+      - name: Verify the tested SPL and U-Boot area is unchanged
+        run: |
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/experiment.img" "$RUNNER_TEMP/bootloader.sha256" <<'PY'
+          import hashlib
+          import pathlib
+          import sys
+
+          image, checksum_file = sys.argv[1:]
+          expected = pathlib.Path(checksum_file).read_text().strip()
+          with open(image, "rb") as disk:
+              mbr = disk.read(512)
+              if len(mbr) != 512 or mbr[510:512] != b"\x55\xaa":
+                  raise SystemExit("Image MBR changed unexpectedly")
+              starts = [
+                  int.from_bytes(mbr[pos + 8:pos + 12], "little")
+                  for pos in range(446, 510, 16)
+                  if mbr[pos + 4] != 0
+              ]
+              if not starts:
+                  raise SystemExit("No MBR partitions found")
+              end = min(starts) * 512
+              disk.seek(8192)
+              digest = hashlib.sha256()
+              remaining = end - 8192
+              while remaining:
+                  chunk = disk.read(min(1024 * 1024, remaining))
+                  if not chunk:
+                      raise SystemExit("Unexpected end of image in bootloader area")
+                  digest.update(chunk)
+                  remaining -= len(chunk)
+          if digest.hexdigest() != expected:
+              raise SystemExit("SPL/U-Boot bootloader area changed")
+          print(f"Verified unchanged SPL/U-Boot area: {expected}")
+          PY
 
       - name: Install serial PHY diagnostics
         run: |

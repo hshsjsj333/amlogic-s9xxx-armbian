@@ -296,7 +296,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: fnnas-h616-m1906-ac300-serial-diagnostic
-          run-id: 46827044179
+          run-id: 47259677143
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: ${{ runner.temp }}/input
 
@@ -311,6 +311,8 @@ jobs:
           set -euo pipefail
           source_image=$(find "$RUNNER_TEMP/input" -type f -name '*.img.gz' -print -quit)
           test -n "$source_image"
+          echo "529d30828a554a1f6ec51f101d358a9d44b8b7fb8c5ccf3d1be27b67fedf7bd9  $source_image" \
+            | sha256sum --check
           gzip -t "$source_image"
           gzip -dc "$source_image" > "$RUNNER_TEMP/probe.img"
 
@@ -350,10 +352,26 @@ jobs:
 
           path = pathlib.Path(sys.argv[1])
           dts = path.read_text()
-          fixed_id = '"ethernet-phy-id0044.1400\\0'
+          fixed_id = '"ethernet-phy-id0044.1400'
           if dts.count(fixed_id) != 1:
               raise SystemExit("Expected exactly one fixed AC300 PHY ID in the DTB")
-          path.write_text(dts.replace(fixed_id, '"', 1))
+          start = dts.index(fixed_id)
+          end = start + len(fixed_id)
+          if dts.startswith(r"\0", end):
+              dts = dts[:start + 1] + dts[end + 2:]
+          elif dts.startswith('"', end):
+              end += 1
+              while end < len(dts) and dts[end].isspace():
+                  end += 1
+              if end >= len(dts) or dts[end] != ",":
+                  raise SystemExit("Unexpected separator after fixed PHY ID")
+              end += 1
+              while end < len(dts) and dts[end].isspace():
+                  end += 1
+              dts = dts[:start] + dts[end:]
+          else:
+              raise SystemExit("Unexpected fixed PHY ID encoding in DTS")
+          path.write_text(dts)
           PY
           dtc -q -I dts -O dtb -o "$RUNNER_TEMP/ydzy-box.dtb" \
             "$RUNNER_TEMP/ydzy-box.dts"
